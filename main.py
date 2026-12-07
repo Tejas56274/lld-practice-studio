@@ -38,6 +38,13 @@ class EvaluationResult(BaseModel):
     feedback_notes: str
 
 def evaluate_code_hybrid(problem_id: int, code: str) -> dict:
+    """Evaluate submitted code using a hybrid deterministic and LLM approach.
+
+    The function performs simple keyword and class‑presence checks to provide a
+    deterministic baseline score. If a Gemini API key is available, it also
+    queries the LLM for richer feedback. The returned dictionary conforms to the
+    ``EvaluationResult`` schema.
+    """
     code_lower = code.lower()
     has_class = "class " in code_lower
     
