@@ -7,9 +7,11 @@ import google.generativeai as genai
 
 app = FastAPI(title="LLD Practice Platform MVP")
 
+# Configure Gemini API if the key is present
 if os.environ.get("GEMINI_API_KEY"):
     genai.configure(api_key=os.environ.get("GEMINI_API_KEY"))
 
+# In‑memory problem definitions
 PROBLEMS_DB = [
     {
         "id": 1,
@@ -23,6 +25,7 @@ PROBLEMS_DB = [
     }
 ]
 
+# Simple in‑memory storage for attempts
 ATTEMPTS_DB = {}
 attempt_counter = 1
 
@@ -38,11 +41,22 @@ class EvaluationResult(BaseModel):
     feedback_notes: str
 
 def evaluate_code_hybrid(problem_id: int, code: str) -> dict:
+    """Hybrid deterministic + LLM evaluation.
+
+    The function performs a lightweight deterministic check (presence of a class
+    definition and a minimum number of problem‑specific keywords). If a Gemini
+    API key is configured, it also calls the LLM to obtain richer feedback.
+    The return value matches the shape expected by ``EvaluationResult``.
+    """
     code_lower = code.lower()
     has_class = "class " in code_lower
     
     keyword_matches = 0
-    keywords = ["parking", "vehicle", "slot", "ticket", "level"] if problem_id == 1 else ["elevator", "request", "door", "dispatch", "building"]
+    keywords = (
+        ["parking", "vehicle", "slot", "ticket", "level"]
+        if problem_id == 1
+        else ["elevator", "request", "door", "dispatch", "building"]
+    )
     for kw in keywords:
         if kw in code_lower:
             keyword_matches += 1
@@ -50,16 +64,24 @@ def evaluate_code_hybrid(problem_id: int, code: str) -> dict:
     deterministic_passed = has_class and (keyword_matches >= 2)
     ai_feedback = ""
     solid_score = 3
-    patterns_found = []
+    patterns_found: List[str] = []
 
     try:
         if os.environ.get("GEMINI_API_KEY"):
             model = genai.GenerativeModel('gemini-1.5-flash')
-            prompt = f"Review this LLD code for Problem ID {problem_id}:\n{code}\nProvide JSON with 'solid_score' (1-5), 'patterns_found' (list), and 'feedback' (3 concise bullet points)."
+            prompt = (
+                f"Review this LLD code for Problem ID {problem_id}:\n{code}\n"
+                "Provide JSON with 'solid_score' (1-5), 'patterns_found' (list), and 'feedback' (3 concise bullet points)."
+            )
             response = model.generate_content(prompt)
             ai_feedback = response.text
         else:
-            ai_feedback = "- Good use of separation of concerns.\n- Consider implementing the Strategy Pattern for pricing/dispatch logic.\n- Ensure thread safety for concurrent access."
+            # Fallback deterministic feedback
+            ai_feedback = (
+                "- Good use of separation of concerns.\n"
+                "- Consider implementing the Strategy Pattern for pricing/dispatch logic.\n"
+                "- Ensure thread safety for concurrent access."
+            )
             solid_score = 4 if deterministic_passed else 2
             patterns_found = ["Strategy Pattern (Suggested)"]
     except Exception as e:
@@ -71,25 +93,36 @@ def evaluate_code_hybrid(problem_id: int, code: str) -> dict:
         "status": "COMPLETED",
         "solid_score": solid_score,
         "design_patterns_detected": patterns_found,
-        "feedback_notes": ai_feedback
+        "feedback_notes": ai_feedback,
     }
 
 @app.get("/api/problems")
 def get_problems():
+    """Return the list of available design problems."""
     return PROBLEMS_DB
 
 @app.post("/api/submit", response_model=EvaluationResult)
 def submit_solution(submission: SubmissionRequest):
+    """Validate the submission, evaluate it, store the attempt, and return the result.
+
+    A ``400 Bad Request`` is raised if the submitted code is empty or consists only
+    of whitespace. This prevents unnecessary processing and gives the client a
+    clear error message.
+    """
     global attempt_counter
+    # Verify the problem exists
     if not any(p["id"] == submission.problem_id for p in PROBLEMS_DB):
         raise HTTPException(status_code=404, detail="Problem not found")
-    
+    # Server‑side validation for empty code submissions
+    if not submission.code or not submission.code.strip():
+        raise HTTPException(status_code=400, detail="Submitted code cannot be empty")
+
     eval_data = evaluate_code_hybrid(submission.problem_id, submission.code)
     attempt_record = {
         "attempt_id": attempt_counter,
         "problem_id": submission.problem_id,
         "code": submission.code,
-        **eval_data
+        **eval_data,
     }
     ATTEMPTS_DB[attempt_counter] = attempt_record
     attempt_counter += 1
@@ -97,6 +130,7 @@ def submit_solution(submission: SubmissionRequest):
 
 @app.get("/api/attempts", response_model=List[dict])
 def get_all_attempts():
+    """Return all stored attempts in chronological order."""
     return list(ATTEMPTS_DB.values())
 
 @app.get("/", response_class=HTMLResponse)
@@ -192,3 +226,4 @@ def serve_ui():
     </body>
     </html>
     """
+}
