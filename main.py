@@ -1,5 +1,6 @@
 import os
-from typing import List
+from typing import List, Dict, Any
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
@@ -7,10 +8,16 @@ import google.generativeai as genai
 
 app = FastAPI(title="LLD Practice Platform MVP")
 
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
 if os.environ.get("GEMINI_API_KEY"):
     genai.configure(api_key=os.environ.get("GEMINI_API_KEY"))
 
-PROBLEMS_DB = [
+# ---------------------------------------------------------------------------
+# In‑memory data stores (for demo purposes only)
+# ---------------------------------------------------------------------------
+PROBLEMS_DB: List[Dict[str, Any]] = [
     {
         "id": 1,
         "title": "Design a Parking Lot",
@@ -23,46 +30,79 @@ PROBLEMS_DB = [
     }
 ]
 
-ATTEMPTS_DB = {}
-attempt_counter = 1
+ATTEMPTS_DB: Dict[int, Dict[str, Any]] = {}
+attempt_counter: int = 1
 
+# ---------------------------------------------------------------------------
+# Pydantic models – request & response schemas
+# ---------------------------------------------------------------------------
 class SubmissionRequest(BaseModel):
+    """Payload sent by the frontend when a user submits a design solution."""
+
     problem_id: int
     code: str
 
+
 class EvaluationResult(BaseModel):
+    """Result returned after evaluating a submitted design."""
+
     attempt_id: int
     status: str
     solid_score: int
     design_patterns_detected: List[str]
     feedback_notes: str
 
-def evaluate_code_hybrid(problem_id: int, code: str) -> dict:
+
+# ---------------------------------------------------------------------------
+# Core evaluation logic
+# ---------------------------------------------------------------------------
+def evaluate_code_hybrid(problem_id: int, code: str) -> Dict[str, Any]:
+    """Perform a lightweight hybrid evaluation of the submitted code.
+
+    The function first runs a deterministic check (presence of a class definition
+    and a minimum number of problem‑specific keywords). If a Gemini API key is
+    available, it also queries the LLM for richer feedback. The deterministic
+    result influences the fallback score when the LLM is unavailable.
+    """
+
     code_lower = code.lower()
     has_class = "class " in code_lower
-    
-    keyword_matches = 0
-    keywords = ["parking", "vehicle", "slot", "ticket", "level"] if problem_id == 1 else ["elevator", "request", "door", "dispatch", "building"]
-    for kw in keywords:
-        if kw in code_lower:
-            keyword_matches += 1
 
+    # Choose keyword set based on the problem
+    if problem_id == 1:
+        keywords = ["parking", "vehicle", "slot", "ticket", "level"]
+    else:
+        keywords = ["elevator", "request", "door", "dispatch", "building"]
+
+    keyword_matches = sum(kw in code_lower for kw in keywords)
     deterministic_passed = has_class and (keyword_matches >= 2)
-    ai_feedback = ""
+
+    # Default values – will be overridden by LLM when possible
     solid_score = 3
-    patterns_found = []
+    patterns_found: List[str] = []
+    ai_feedback = ""
 
     try:
         if os.environ.get("GEMINI_API_KEY"):
             model = genai.GenerativeModel('gemini-1.5-flash')
-            prompt = f"Review this LLD code for Problem ID {problem_id}:\n{code}\nProvide JSON with 'solid_score' (1-5), 'patterns_found' (list), and 'feedback' (3 concise bullet points)."
+            prompt = (
+                f"Review this LLD code for Problem ID {problem_id}:\n{code}\n"
+                "Provide JSON with 'solid_score' (1-5), 'patterns_found' (list), and 'feedback' (3 concise bullet points)."
+            )
             response = model.generate_content(prompt)
+            # The LLM is expected to return a JSON string – we keep it as‑is for now
             ai_feedback = response.text
         else:
-            ai_feedback = "- Good use of separation of concerns.\n- Consider implementing the Strategy Pattern for pricing/dispatch logic.\n- Ensure thread safety for concurrent access."
+            # Fallback deterministic feedback
+            ai_feedback = (
+                "- Good use of separation of concerns.\n"
+                "- Consider implementing the Strategy Pattern for pricing/dispatch logic.\n"
+                "- Ensure thread safety for concurrent access."
+            )
             solid_score = 4 if deterministic_passed else 2
             patterns_found = ["Strategy Pattern (Suggested)"]
     except Exception as e:
+        # Any unexpected error should not crash the endpoint
         ai_feedback = f"Fallback triggered: {str(e)}"
         solid_score = 3
         patterns_found = ["Basic Object Structure"]
@@ -71,36 +111,53 @@ def evaluate_code_hybrid(problem_id: int, code: str) -> dict:
         "status": "COMPLETED",
         "solid_score": solid_score,
         "design_patterns_detected": patterns_found,
-        "feedback_notes": ai_feedback
+        "feedback_notes": ai_feedback,
     }
 
+
+# ---------------------------------------------------------------------------
+# API endpoints
+# ---------------------------------------------------------------------------
 @app.get("/api/problems")
-def get_problems():
+def get_problems() -> List[Dict[str, Any]]:
+    """Return the list of available design problems."""
     return PROBLEMS_DB
 
+
 @app.post("/api/submit", response_model=EvaluationResult)
-def submit_solution(submission: SubmissionRequest):
+def submit_solution(submission: SubmissionRequest) -> EvaluationResult:
+    """Accept a user's design submission, evaluate it, store the attempt, and return feedback."""
     global attempt_counter
+
     if not any(p["id"] == submission.problem_id for p in PROBLEMS_DB):
         raise HTTPException(status_code=404, detail="Problem not found")
-    
+
     eval_data = evaluate_code_hybrid(submission.problem_id, submission.code)
     attempt_record = {
         "attempt_id": attempt_counter,
         "problem_id": submission.problem_id,
         "code": submission.code,
-        **eval_data
+        **eval_data,
     }
     ATTEMPTS_DB[attempt_counter] = attempt_record
     attempt_counter += 1
+    # FastAPI will serialize only the fields defined in EvaluationResult
     return attempt_record
 
-@app.get("/api/attempts", response_model=List[dict])
-def get_all_attempts():
+
+@app.get("/api/attempts", response_model=List[Dict[str, Any]])
+def get_all_attempts() -> List[Dict[str, Any]]:
+    """Retrieve the history of all submitted attempts."""
     return list(ATTEMPTS_DB.values())
 
+
 @app.get("/", response_class=HTMLResponse)
-def serve_ui():
+def serve_ui() -> str:
+    """Serve the single‑page Tailwind UI.
+
+    The HTML is embedded directly for simplicity; in a production setting it would
+    be served from static files.
+    """
     return """
     <!DOCTYPE html>
     <html lang="en">
@@ -153,11 +210,11 @@ def serve_ui():
             async function submitSolution() {
                 const problem_id = parseInt(document.getElementById('problemSelect').value);
                 const code = document.getElementById('codeEditor').value;
-                if(!code.trim()) { alert('Enter code first.'); return; }
+                if (!code.trim()) { alert('Enter code first.'); return; }
                 document.getElementById('feedbackContainer').innerHTML = '<div class="text-amber-400 animate-pulse">Evaluating architecture...</div>';
                 const res = await fetch('/api/submit', {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
+                    headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ problem_id, code })
                 });
                 const data = await res.json();
@@ -180,7 +237,7 @@ def serve_ui():
             async function loadHistory() {
                 const res = await fetch('/api/attempts');
                 const attempts = await res.json();
-                if(attempts.length === 0) return;
+                if (attempts.length === 0) return;
                 let html = '';
                 attempts.reverse().forEach(att => {
                     html += `<div class="bg-slate-900 p-2 rounded border border-slate-700 flex justify-between"><span>Attempt #${att.attempt_id}</span><span class="text-emerald-400 font-bold">Score: ${att.solid_score}/5</span></div>`;
@@ -192,3 +249,4 @@ def serve_ui():
     </body>
     </html>
     """
+
