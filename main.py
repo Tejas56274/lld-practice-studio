@@ -2,10 +2,20 @@ import os
 from typing import List
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import google.generativeai as genai
 
 app = FastAPI(title="LLD Practice Platform MVP")
+
+# Enable CORS to allow the frontend (or external tools) to call the API from any origin.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 if os.environ.get("GEMINI_API_KEY"):
     genai.configure(api_key=os.environ.get("GEMINI_API_KEY"))
@@ -58,6 +68,16 @@ def evaluate_code_hybrid(problem_id: int, code: str) -> dict:
             prompt = f"Review this LLD code for Problem ID {problem_id}:\n{code}\nProvide JSON with 'solid_score' (1-5), 'patterns_found' (list), and 'feedback' (3 concise bullet points)."
             response = model.generate_content(prompt)
             ai_feedback = response.text
+            # Attempt to parse JSON from the LLM response; fallback to defaults on failure.
+            try:
+                import json
+                parsed = json.loads(ai_feedback)
+                solid_score = parsed.get('solid_score', solid_score)
+                patterns_found = parsed.get('patterns_found', patterns_found)
+                ai_feedback = parsed.get('feedback', ai_feedback)
+            except Exception:
+                # If parsing fails, keep the raw text and default scores.
+                pass
         else:
             ai_feedback = "- Good use of separation of concerns.\n- Consider implementing the Strategy Pattern for pricing/dispatch logic.\n- Ensure thread safety for concurrent access."
             solid_score = 4 if deterministic_passed else 2
