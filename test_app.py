@@ -13,7 +13,7 @@ def test_get_problems():
 def test_submit_solution():
     payload = {
         "problem_id": 1,
-        "code": "class ParkingLot:\n    def __init__(self, levels):\n        pass"
+        "code": "class ParkingLot:\n    def __init__(self, levels):\n        pass",
     }
     response = client.post("/api/submit", json=payload)
     assert response.status_code == 200
@@ -21,3 +21,9 @@ def test_submit_solution():
     assert data["status"] == "COMPLETED"
     assert "solid_score" in data
     assert "feedback_notes" in data
+
+def test_submit_empty_code_rejected():
+    payload = {"problem_id": 1, "code": "   "}
+    response = client.post("/api/submit", json=payload)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Code submission cannot be empty"
