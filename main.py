@@ -3,12 +3,12 @@ from typing import List
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-import google.generativeai as genai
 
 app = FastAPI(title="LLD Practice Platform MVP")
 
 if os.environ.get("GEMINI_API_KEY"):
-    genai.configure(api_key=os.environ.get("GEMINI_API_KEY"))
+    # The import is deferred to runtime inside evaluate_code_hybrid to avoid ImportError when the package is missing.
+    pass
 
 PROBLEMS_DB = [
     {
@@ -38,6 +38,12 @@ class EvaluationResult(BaseModel):
     feedback_notes: str
 
 def evaluate_code_hybrid(problem_id: int, code: str) -> dict:
+    """Evaluate submitted code using a simple deterministic check and optionally a Gemini LLM.
+
+    The function lazily imports the `google.generativeai` package only when the
+    `GEMINI_API_KEY` environment variable is present. This prevents a hard import
+    error in environments where the optional dependency is not installed.
+    """
     code_lower = code.lower()
     has_class = "class " in code_lower
     
@@ -50,15 +56,25 @@ def evaluate_code_hybrid(problem_id: int, code: str) -> dict:
     deterministic_passed = has_class and (keyword_matches >= 2)
     ai_feedback = ""
     solid_score = 3
-    patterns_found = []
+    patterns_found: List[str] = []
 
     try:
         if os.environ.get("GEMINI_API_KEY"):
+            # Import inside the block to avoid ImportError when the package is absent.
+            try:
+                import google.generativeai as genai
+            except ImportError as imp_err:
+                raise RuntimeError("google-generativeai package is required for Gemini integration") from imp_err
+            genai.configure(api_key=os.environ.get("GEMINI_API_KEY"))
             model = genai.GenerativeModel('gemini-1.5-flash')
-            prompt = f"Review this LLD code for Problem ID {problem_id}:\n{code}\nProvide JSON with 'solid_score' (1-5), 'patterns_found' (list), and 'feedback' (3 concise bullet points)."
+            prompt = (
+                f"Review this LLD code for Problem ID {problem_id}:\n{code}\n"
+                "Provide JSON with 'solid_score' (1-5), 'patterns_found' (list), and 'feedback' (3 concise bullet points)."
+            )
             response = model.generate_content(prompt)
             ai_feedback = response.text
         else:
+            # Fallback deterministic feedback when no API key is set.
             ai_feedback = "- Good use of separation of concerns.\n- Consider implementing the Strategy Pattern for pricing/dispatch logic.\n- Ensure thread safety for concurrent access."
             solid_score = 4 if deterministic_passed else 2
             patterns_found = ["Strategy Pattern (Suggested)"]
@@ -192,3 +208,4 @@ def serve_ui():
     </body>
     </html>
     """
+    }
