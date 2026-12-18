@@ -21,3 +21,24 @@ def test_submit_solution():
     assert data["status"] == "COMPLETED"
     assert "solid_score" in data
     assert "feedback_notes" in data
+
+def test_attempt_history():
+    # Submit a new solution to generate an attempt record
+    payload = {
+        "problem_id": 2,
+        "code": "class ElevatorSystem:\n    def __init__(self):\n        pass"
+    }
+    submit_resp = client.post("/api/submit", json=payload)
+    assert submit_resp.status_code == 200
+    submit_data = submit_resp.json()
+    attempt_id = submit_data["attempt_id"]
+
+    # Retrieve all attempts and verify the newly created one is present
+    attempts_resp = client.get("/api/attempts")
+    assert attempts_resp.status_code == 200
+    attempts = attempts_resp.json()
+    assert any(att["attempt_id"] == attempt_id for att in attempts)
+    # Ensure the attempt includes expected fields
+    recent = next(att for att in attempts if att["attempt_id"] == attempt_id)
+    assert recent["problem_id"] == 2
+    assert recent["solid_score"] == submit_data["solid_score"]
