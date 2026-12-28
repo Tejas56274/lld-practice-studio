@@ -14,5 +14,17 @@
 ## Setup & Run Locally
 1. Clone the repository:
    ```bash
-   git clone [https://github.com/YOUR_USERNAME/lld-practice-studio.git](https://github.com/YOUR_USERNAME/lld-practice-studio.git)
+   git clone https://github.com/YOUR_USERNAME/lld-practice-studio.git
    cd lld-practice-studio
+   ```
+2. Install dependencies:
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. Run the application:
+   ```bash
+   uvicorn main:app --reload
+   ```
+4. Open your browser at `http://127.0.0.1:8000` to view the UI.
+
+*Make sure to set the `GEMINI_API_KEY` environment variable if you wish to enable LLM‑based evaluation.*
