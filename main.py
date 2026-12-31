@@ -3,11 +3,17 @@ from typing import List
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
-import google.generativeai as genai
+
+# Optional import of the Google Generative AI SDK. If the package is not installed,
+# the application will still run using the fallback evaluation logic.
+try:
+    import google.generativeai as genai
+except ImportError:  # pragma: no cover
+    genai = None
 
 app = FastAPI(title="LLD Practice Platform MVP")
 
-if os.environ.get("GEMINI_API_KEY"):
+if os.environ.get("GEMINI_API_KEY") and genai is not None:
     genai.configure(api_key=os.environ.get("GEMINI_API_KEY"))
 
 PROBLEMS_DB = [
@@ -53,12 +59,14 @@ def evaluate_code_hybrid(problem_id: int, code: str) -> dict:
     patterns_found = []
 
     try:
-        if os.environ.get("GEMINI_API_KEY"):
+        # Only attempt to call the Gemini model if the SDK is available and the API key is set.
+        if os.environ.get("GEMINI_API_KEY") and genai is not None:
             model = genai.GenerativeModel('gemini-1.5-flash')
             prompt = f"Review this LLD code for Problem ID {problem_id}:\n{code}\nProvide JSON with 'solid_score' (1-5), 'patterns_found' (list), and 'feedback' (3 concise bullet points)."
             response = model.generate_content(prompt)
             ai_feedback = response.text
         else:
+            # Fallback deterministic feedback when the LLM cannot be used.
             ai_feedback = "- Good use of separation of concerns.\n- Consider implementing the Strategy Pattern for pricing/dispatch logic.\n- Ensure thread safety for concurrent access."
             solid_score = 4 if deterministic_passed else 2
             patterns_found = ["Strategy Pattern (Suggested)"]
@@ -192,3 +200,4 @@ def serve_ui():
     </body>
     </html>
     """
+}
